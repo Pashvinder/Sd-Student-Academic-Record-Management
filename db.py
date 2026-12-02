@@ -1,8 +1,68 @@
+import random
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 DB_PATH = Path(__file__).parent / "academic_records.db"
+
+SEMESTER_SUBJECTS: dict[int, list[str]] = {
+    1: [
+        "Engineering Mathematics I",
+        "Programming in C",
+        "Engineering Physics",
+        "Basic Electrical Engineering",
+        "Communication Skills",
+    ],
+    2: [
+        "Engineering Mathematics II",
+        "Data Structures",
+        "Digital Electronics",
+        "Object Oriented Programming",
+        "Environmental Science",
+    ],
+    3: [
+        "Discrete Mathematics",
+        "Database Management Systems",
+        "Computer Organization",
+        "Operating Systems",
+        "Software Engineering",
+    ],
+    4: [
+        "Design & Analysis of Algorithms",
+        "Computer Networks",
+        "Theory of Computation",
+        "Web Technologies",
+        "Microprocessors",
+    ],
+    5: [
+        "Machine Learning",
+        "Compiler Design",
+        "Software Testing",
+        "Cloud Computing",
+        "Computer Graphics",
+    ],
+    6: [
+        "Artificial Intelligence",
+        "Distributed Systems",
+        "Information Security",
+        "Big Data Analytics",
+        "Mobile App Development",
+    ],
+    7: [
+        "Deep Learning",
+        "DevOps & CI/CD",
+        "Internet of Things (IoT)",
+        "Blockchain Technology",
+        "Project Phase I",
+    ],
+    8: [
+        "Natural Language Processing",
+        "Quantum Computing",
+        "Cyber Forensics",
+        "IT Ethics & Management",
+        "Major Project",
+    ],
+}
 
 
 def get_connection() -> sqlite3.Connection:
@@ -13,8 +73,47 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def _seed_initial_data(conn: sqlite3.Connection) -> None:
+    """Populate 50 sample students and their 5 semester subjects on first DB creation."""
+    rng = random.Random(42)
+    first_names = [
+        "Aarav", "Vivaan", "Aditya", "Vihaan", "Arjun", "Sai", "Reyansh", "Ayaan",
+        "Krishna", "Ishaan", "Ananya", "Diya", "Saanvi", "Aadhya", "Kiara", "Myra",
+        "Pari", "Anika", "Navya", "Riya", "Kabir", "Rohan", "Priya", "Sneha",
+        "Nikhil", "Pooja", "Rahul", "Neha", "Karan", "Simran", "Tanvi", "Yash",
+        "Manav", "Meera", "Dev", "Kriti", "Harsh", "Tanya", "Siddharth", "Isha",
+        "Pranav", "Nandini", "Gaurav", "Shruti", "Varun", "Aishwarya", "Deepak", "Swati",
+        "Akash", "Sakshi",
+    ]
+    last_names = [
+        "Sharma", "Verma", "Gupta", "Mehta", "Singh", "Patel", "Kumar", "Joshi",
+        "Malhotra", "Kapoor", "Nair", "Reddy", "Chauhan", "Bansal", "Agarwal", "Rao",
+    ]
+    depts = ["CSE", "IT", "ECE", "EEE", "ME", "CE", "BBA", "MBA"]
+
+    for idx in range(50):
+        sid = f"231099{idx + 1:04d}"
+        fn = first_names[idx % len(first_names)]
+        ln = last_names[(idx * 3) % len(last_names)]
+        name = f"{fn} {ln}"
+        email = f"{fn.lower()}.{ln.lower()}{idx + 1}@chitkara.edu.in"
+        dept = depts[idx % len(depts)]
+        sem = (idx % 8) + 1
+        conn.execute(
+            "INSERT INTO students (student_id, name, email, department, semester) VALUES (?, ?, ?, ?, ?);",
+            (sid, name, email, dept, sem),
+        )
+        for subj in SEMESTER_SUBJECTS[sem]:
+            score = float(rng.randint(58, 98))
+            conn.execute(
+                "INSERT INTO marks (student_id, subject, marks_obtained, max_marks) VALUES (?, ?, ?, ?);",
+                (sid, subj, score, 100.0),
+            )
+
+
 def init_db() -> None:
     """Initialize the two database tables: students (5 attributes) and marks."""
+    is_new_db = not DB_PATH.exists()
     with get_connection() as conn:
         conn.execute(
             """
@@ -41,6 +140,8 @@ def init_db() -> None:
             );
             """
         )
+        if is_new_db:
+            _seed_initial_data(conn)
         conn.commit()
 
 
@@ -127,7 +228,11 @@ def add_mark(
     marks_obtained: float,
     max_marks: float = 100.0,
 ) -> None:
-    """Insert a new mark record for a student."""
+    """Insert a new mark record for a student (marks must be between 0 and 100)."""
+    if not (0.0 <= marks_obtained <= 100.0):
+        raise ValueError("Marks obtained must be between 0 and 100.")
+    if not (1.0 <= max_marks <= 100.0) or marks_obtained > max_marks:
+        raise ValueError("Marks obtained cannot exceed Max Marks (up to 100).")
     with get_connection() as conn:
         conn.execute(
             """
@@ -171,7 +276,11 @@ def update_mark(
     marks_obtained: float,
     max_marks: float,
 ) -> None:
-    """Update an existing mark record."""
+    """Update an existing mark record (marks must be between 0 and 100)."""
+    if not (0.0 <= marks_obtained <= 100.0):
+        raise ValueError("Marks obtained must be between 0 and 100.")
+    if not (1.0 <= max_marks <= 100.0) or marks_obtained > max_marks:
+        raise ValueError("Marks obtained cannot exceed Max Marks (up to 100).")
     with get_connection() as conn:
         conn.execute(
             """
@@ -216,6 +325,55 @@ def get_academic_summary() -> list[dict[str, Any]]:
             LEFT JOIN marks m ON s.student_id = m.student_id
             GROUP BY s.student_id, s.name, s.department, s.semester
             ORDER BY s.student_id ASC;
+            """
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def get_subject_averages() -> list[dict[str, Any]]:
+    """Return average percentage per subject."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                subject,
+                ROUND(AVG((marks_obtained * 100.0) / max_marks), 2) AS avg_percentage,
+                COUNT(*) AS entries
+            FROM marks
+            GROUP BY subject
+            ORDER BY avg_percentage DESC;
+            """
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def get_semester_averages() -> list[dict[str, Any]]:
+    """Return average percentage per semester."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                'Sem ' || s.semester AS semester_label,
+                s.semester,
+                ROUND(AVG((m.marks_obtained * 100.0) / m.max_marks), 2) AS avg_percentage
+            FROM marks m
+            JOIN students s ON m.student_id = s.student_id
+            GROUP BY s.semester
+            ORDER BY s.semester ASC;
+            """
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def get_department_counts() -> list[dict[str, Any]]:
+    """Return student count per department."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT department, COUNT(*) AS student_count
+            FROM students
+            GROUP BY department
+            ORDER BY student_count DESC;
             """
         ).fetchall()
         return [dict(row) for row in rows]
